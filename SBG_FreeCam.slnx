@@ -1,0 +1,5 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/SBG_FreeCam/SBG_FreeCam.csproj" />
+  </Folder>
+</Solution>
