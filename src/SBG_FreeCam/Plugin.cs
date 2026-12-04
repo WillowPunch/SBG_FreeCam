@@ -2,6 +2,7 @@
 using BepInEx.Configuration;
 using BepInEx.Logging;
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -48,6 +49,16 @@ public partial class Plugin : BaseUnityPlugin
     private ConfigEntry<float> cinematicSmoothnessAmount = null!;
 
     private ConfigEntry<bool> hideHud = null!;
+
+    private readonly Dictionary<Transform, Vector3> hiddenHudScales = new Dictionary<Transform, Vector3>();
+
+    private float nextHudScanTime;
+
+    private float hudHideStartedTime;
+
+    private bool hudLookupWarningLogged;
+
+    private bool hudHiddenLogLogged;
 
     private bool active;
 
@@ -96,7 +107,7 @@ public partial class Plugin : BaseUnityPlugin
         cinematicToggleKey = Config.Bind("Controls", "CinematicToggle", KeyCode.Keypad5, "Toggle for smooth camera panning (Minecraft-style).");
         resetRollToggleKey = Config.Bind("Controls", "ResetRollToggle", KeyCode.Keypad9, "Press to immediately snap roll to 0.");
         cinematicSmoothnessAmount = Config.Bind("Controls", "CinematicSmoothness", 0.5f, new ConfigDescription("Camera rotation smoothing time in seconds; higher values produce slower, smoother movement.", new AcceptableValueRange<float>(0.01f, 4f)));
-        hideHud = Config.Bind("HUD", "HideHUDInFreeCam", true, "Hides HUD as you enter Free Camera mode. Right now, without it, all map markers freeze in place when you move the cam.");
+        hideHud = Config.Bind("HUD", "HideHUDInFreeCam", true, "Scales the gameplay HUD to zero while free camera is active, then restores it.");
         RenderPipelineManager.beginCameraRendering += OnBeginCamera;
         Log.LogInfo($"FreeCam ready: press {toggleKey.Value}.");
     }
@@ -152,6 +163,8 @@ public partial class Plugin : BaseUnityPlugin
             Stop();
             return;
         }
+
+        UpdateHudVisibility();
 
         Mouse currentMouse = Mouse.current;
         if (currentMouse != null)
@@ -263,12 +276,15 @@ public partial class Plugin : BaseUnityPlugin
         previousCursorVisible = Cursor.visible;
         active = true;
         cinematicCameraActive = false;
+        hudHideStartedTime = Time.unscaledTime;
+        nextHudScanTime = 0f;
         SetGameInput(on: false);
         Log.LogInfo("Free camera on.");
     }
 
     private void Stop()
     {
+        RestoreHud();
         if (!active)
         {
             return;
@@ -279,6 +295,90 @@ public partial class Plugin : BaseUnityPlugin
         Cursor.lockState = previousCursorLockState;
         Cursor.visible = previousCursorVisible;
         Log.LogInfo("Free camera off.");
+    }
+
+    private void UpdateHudVisibility()
+    {
+        if (!hideHud.Value)
+        {
+            RestoreHud();
+            return;
+        }
+
+        if (Time.unscaledTime < nextHudScanTime)
+        {
+            return;
+        }
+
+        nextHudScanTime = Time.unscaledTime + 1f;
+        int found = HideHudRoots("GameplayScreenspaceUiCanvas");
+        if (found == 0)
+        {
+            found = HideHudRoots("HoleProgressBarUi");
+        }
+
+        if (found > 0)
+        {
+            if (!hudHiddenLogLogged)
+            {
+                hudHiddenLogLogged = true;
+                Log.LogInfo($"Hid {hiddenHudScales.Count} gameplay HUD root(s).");
+            }
+        }
+        else if (!hudLookupWarningLogged && Time.unscaledTime - hudHideStartedTime >= 5f)
+        {
+            hudLookupWarningLogged = true;
+            Log.LogWarning("Hide HUD is enabled, but no gameplay HUD canvas was found. HUD remains visible.");
+        }
+    }
+
+    private int HideHudRoots(string typeName)
+    {
+        Type? hudType = FindGameType(typeName);
+        if (hudType == null)
+        {
+            return 0;
+        }
+
+        int found = 0;
+        foreach (UnityEngine.Object hudObject in UnityEngine.Object.FindObjectsOfType(hudType))
+        {
+            if (!(hudObject is Component hudComponent))
+            {
+                continue;
+            }
+
+            Transform hudRoot = hudComponent.transform.root;
+            if (hudRoot == null)
+            {
+                continue;
+            }
+
+            found++;
+            if (!hiddenHudScales.ContainsKey(hudRoot))
+            {
+                hiddenHudScales.Add(hudRoot, hudRoot.localScale);
+            }
+
+            hudRoot.localScale = Vector3.zero;
+        }
+
+        return found;
+    }
+
+    private void RestoreHud()
+    {
+        foreach (KeyValuePair<Transform, Vector3> entry in hiddenHudScales)
+        {
+            if (entry.Key != null && entry.Key.localScale.Equals(Vector3.zero))
+            {
+                entry.Key.localScale = entry.Value;
+            }
+        }
+
+        hiddenHudScales.Clear();
+        hudHiddenLogLogged = false;
+        hudLookupWarningLogged = false;
     }
 
     private void SetGameInput(bool on)
