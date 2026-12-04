@@ -2,9 +2,9 @@
 using BepInEx.Configuration;
 using BepInEx.Logging;
 using System;
-using System.Collections.Generic;
 using System.Reflection;
 using UnityEngine;
+using HarmonyLib;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.Controls;
 using UnityEngine.Rendering;
@@ -28,6 +28,8 @@ public partial class Plugin : BaseUnityPlugin
 
     private const int FreeCameraInputMode = 4096;
 
+    private ConfigEntry<float> rollDegreesPerSecond = null!;
+
     private ConfigEntry<KeyCode> toggleKey = null!;
 
     private ConfigEntry<float> speed = null!;
@@ -47,18 +49,6 @@ public partial class Plugin : BaseUnityPlugin
     private ConfigEntry<KeyCode> resetRollToggleKey = null!;
 
     private ConfigEntry<float> cinematicSmoothnessAmount = null!;
-
-    private ConfigEntry<bool> hideHud = null!;
-
-    private readonly Dictionary<Transform, Vector3> hiddenHudScales = new Dictionary<Transform, Vector3>();
-
-    private float nextHudScanTime;
-
-    private float hudHideStartedTime;
-
-    private bool hudLookupWarningLogged;
-
-    private bool hudHiddenLogLogged;
 
     private bool active;
 
@@ -92,22 +82,31 @@ public partial class Plugin : BaseUnityPlugin
 
     private float speedMul = 1f;
 
+    private static Plugin? instance;
+
+    private Harmony? hudUpdateHarmony;
+
     private void Awake()
     {
         Log = Logger;
+        instance = this;
+        hudUpdateHarmony = new Harmony("com.github.WillowPunch.SBG_FreeCam");
+        PatchHudCameraUpdate("WorldspaceIconUi", "OnPostPostLateBUpdate");
+        PatchHudCameraUpdate("NameTagUi", "OnPostPostLateBUpdate");
+        PatchHudCameraUpdate("TextPopupUi", "UpdateSize");
         inputManagerType = FindGameType("InputManager");
         inputModeType = FindGameType("InputMode");
         toggleKey = Config.Bind("Controls", "ToggleKey", KeyCode.Keypad0, "Key that switches free camera on and off.");
         speed = Config.Bind("Controls", "Speed", 15f, new ConfigDescription("Flying speed in metres per second (Shift = 4x, Alt = 0.25x).", new AcceptableValueRange<float>(1f, 1000f)));
+        rollDegreesPerSecond = Config.Bind("Controls", "RollDegreesPerSecond", 90f, new ConfigDescription("Camera roll speed while holding a roll key, in degrees per second.", new AcceptableValueRange<float>(1f, 360f)));
         lookSpeed = Config.Bind("Controls", "MouseSensitivity", 0.12f, new ConfigDescription("Degrees turned per pixel of mouse movement.", new AcceptableValueRange<float>(0.01f, 1f)));
         invertX = Config.Bind("Controls", "Invert X-axis", false, "Should the input of X-axis be inverted.");
         invertY = Config.Bind("Controls", "Invert Y-axis", false, "Should the input of Y-axis be inverted.");
-        rollLeft = Config.Bind("Controls", "RollCounterclockwise", KeyCode.Keypad4, "Key that tilts camera on the Z-axis counterclockwise.");
-        rollRight = Config.Bind("Controls", "RollClockwise", KeyCode.Keypad6, "Key that tilts camera on the Z-axis clockwise.");
+        rollRight = Config.Bind("Controls", "RollCounterclockwise", KeyCode.Keypad4, "Key that tilts camera on the Z-axis counterclockwise.");
+        rollLeft = Config.Bind("Controls", "RollClockwise", KeyCode.Keypad6, "Key that tilts camera on the Z-axis clockwise.");
         cinematicToggleKey = Config.Bind("Controls", "CinematicToggle", KeyCode.Keypad5, "Toggle for smooth camera panning (Minecraft-style).");
         resetRollToggleKey = Config.Bind("Controls", "ResetRollToggle", KeyCode.Keypad9, "Press to immediately snap roll to 0.");
         cinematicSmoothnessAmount = Config.Bind("Controls", "CinematicSmoothness", 0.5f, new ConfigDescription("Camera rotation smoothing time in seconds; higher values produce slower, smoother movement.", new AcceptableValueRange<float>(0.01f, 4f)));
-        hideHud = Config.Bind("HUD", "HideHUDInFreeCam", true, "Scales the gameplay HUD to zero while free camera is active, then restores it.");
         RenderPipelineManager.beginCameraRendering += OnBeginCamera;
         Log.LogInfo($"FreeCam ready: press {toggleKey.Value}.");
     }
@@ -116,6 +115,11 @@ public partial class Plugin : BaseUnityPlugin
     {
         RenderPipelineManager.beginCameraRendering -= OnBeginCamera;
         Stop();
+        hudUpdateHarmony?.UnpatchSelf();
+        if (instance == this)
+        {
+            instance = null;
+        }
     }
 
     private void Update()
@@ -164,7 +168,15 @@ public partial class Plugin : BaseUnityPlugin
             return;
         }
 
-        UpdateHudVisibility();
+        if (ToggleKeyPressed(current, resetRollToggleKey))
+        {
+            roll = 0f;
+        }
+        else
+        {
+            float rollInput = (IsKeyPressed(current, rollRight) ? 1f : 0f) - (IsKeyPressed(current, rollLeft) ? 1f : 0f);
+            roll += rollInput * rollDegreesPerSecond.Value * Time.unscaledDeltaTime;
+        }
 
         Mouse currentMouse = Mouse.current;
         if (currentMouse != null)
@@ -184,7 +196,7 @@ public partial class Plugin : BaseUnityPlugin
         {
             float smoothTime = cinematicSmoothnessAmount.Value;
             float deltaTime = Time.unscaledDeltaTime;
-            yaw = Mathf.SmoothDampAngle(yaw, targetYaw, ref yawVelocity, smoothTime, Mathf.Infinity, deltaTime);
+            yaw = Mathf.SmoothDamp(yaw, targetYaw, ref yawVelocity, smoothTime, Mathf.Infinity, deltaTime);
             pitch = Mathf.SmoothDamp(pitch, targetPitch, ref pitchVelocity, smoothTime, Mathf.Infinity, deltaTime);
         }
         else
@@ -193,7 +205,7 @@ public partial class Plugin : BaseUnityPlugin
             pitch = targetPitch;
         }
 
-        Quaternion rotation = Quaternion.Euler(pitch, yaw, 0f);
+        Quaternion rotation = Quaternion.Euler(pitch, yaw, roll);
         Vector3 movement = Vector3.zero;
         if (current.wKey.isPressed)
         {
@@ -222,13 +234,29 @@ public partial class Plugin : BaseUnityPlugin
 
         float movementSpeed = speed.Value * speedMul * (current.leftShiftKey.isPressed ? 4f : 1f) * (current.leftAltKey.isPressed ? 0.25f : 1f);
         pos += movement.normalized * movementSpeed * Time.unscaledDeltaTime;
+        ApplyCameraTransform(Camera.main);
         Cursor.lockState = CursorLockMode.Locked;
         Cursor.visible = false;
     }
 
     private bool ToggleKeyPressed(Keyboard keyboard, ConfigEntry<KeyCode> toggleOrCinematicToggleKey)
     {
-        string keyName = toggleOrCinematicToggleKey.Value.ToString();
+        if (!TryGetKeyControl(keyboard, toggleOrCinematicToggleKey, out KeyControl keyControl))
+        {
+            return false;
+        }
+
+        return keyControl.wasPressedThisFrame;
+    }
+
+    private bool IsKeyPressed(Keyboard keyboard, ConfigEntry<KeyCode> configuredKey)
+    {
+        return TryGetKeyControl(keyboard, configuredKey, out KeyControl keyControl) && keyControl.isPressed;
+    }
+
+    private bool TryGetKeyControl(Keyboard keyboard, ConfigEntry<KeyCode> configuredKey, out KeyControl keyControl)
+    {
+        string keyName = configuredKey.Value.ToString();
         if (keyName.StartsWith("Alpha", StringComparison.Ordinal))
         {
             keyName = "Digit" + keyName.Substring(5);
@@ -240,18 +268,74 @@ public partial class Plugin : BaseUnityPlugin
 
         if (!Enum.TryParse(keyName, ignoreCase: true, out Key key) || key == Key.None)
         {
+            keyControl = null!;
             return false;
         }
 
-        KeyControl keyControl = keyboard[key];
-        return keyControl != null && keyControl.wasPressedThisFrame;
+        keyControl = keyboard[key];
+        return keyControl != null;
+    }
+
+    private void PatchHudCameraUpdate(string typeName, string methodName)
+    {
+        Type? hudType = FindGameType(typeName);
+        if (hudType == null)
+        {
+            Log.LogWarning($"Couldn't find {typeName}; its UI won't receive the free-camera pose before updating.");
+            return;
+        }
+
+        MethodInfo prefix = typeof(Plugin).GetMethod(nameof(BeforeHudCameraUpdate), BindingFlags.NonPublic | BindingFlags.Static)!;
+        int patched = 0;
+        foreach (MethodInfo method in hudType.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+        {
+            if (method.Name != methodName)
+            {
+                continue;
+            }
+
+            try
+            {
+                hudUpdateHarmony!.Patch(method, prefix: new HarmonyMethod(prefix));
+                patched++;
+            }
+            catch (Exception exception)
+            {
+                Log.LogWarning($"Couldn't hook {typeName}.{methodName}: {exception.GetBaseException().Message}");
+            }
+        }
+
+        if (patched == 0)
+        {
+            Log.LogWarning($"Couldn't find {typeName}.{methodName}; its UI won't receive the free-camera pose before updating.");
+        }
+        else
+        {
+            Log.LogInfo($"Hooked {patched} {typeName}.{methodName} method(s) to update the free-camera pose before UI positioning.");
+        }
+    }
+
+    private static void BeforeHudCameraUpdate()
+    {
+        if (instance != null && instance.active)
+        {
+            instance.ApplyCameraTransform(Camera.main);
+        }
     }
 
     private void OnBeginCamera(ScriptableRenderContext context, Camera camera)
     {
         if (active && camera == Camera.main)
         {
-            camera.transform.SetPositionAndRotation(pos, Quaternion.Euler(pitch, yaw, 0f));
+            ApplyCameraTransform(camera);
+        }
+    }
+
+    private void ApplyCameraTransform(Camera camera)
+    {
+        if (camera != null)
+        {
+            camera.transform.SetPositionAndRotation(pos, Quaternion.Euler(pitch, yaw, roll));
         }
     }
 
@@ -276,15 +360,13 @@ public partial class Plugin : BaseUnityPlugin
         previousCursorVisible = Cursor.visible;
         active = true;
         cinematicCameraActive = false;
-        hudHideStartedTime = Time.unscaledTime;
-        nextHudScanTime = 0f;
+        ApplyCameraTransform(mainCamera);
         SetGameInput(on: false);
         Log.LogInfo("Free camera on.");
     }
 
     private void Stop()
     {
-        RestoreHud();
         if (!active)
         {
             return;
@@ -295,90 +377,6 @@ public partial class Plugin : BaseUnityPlugin
         Cursor.lockState = previousCursorLockState;
         Cursor.visible = previousCursorVisible;
         Log.LogInfo("Free camera off.");
-    }
-
-    private void UpdateHudVisibility()
-    {
-        if (!hideHud.Value)
-        {
-            RestoreHud();
-            return;
-        }
-
-        if (Time.unscaledTime < nextHudScanTime)
-        {
-            return;
-        }
-
-        nextHudScanTime = Time.unscaledTime + 1f;
-        int found = HideHudRoots("GameplayScreenspaceUiCanvas");
-        if (found == 0)
-        {
-            found = HideHudRoots("HoleProgressBarUi");
-        }
-
-        if (found > 0)
-        {
-            if (!hudHiddenLogLogged)
-            {
-                hudHiddenLogLogged = true;
-                Log.LogInfo($"Hid {hiddenHudScales.Count} gameplay HUD root(s).");
-            }
-        }
-        else if (!hudLookupWarningLogged && Time.unscaledTime - hudHideStartedTime >= 5f)
-        {
-            hudLookupWarningLogged = true;
-            Log.LogWarning("Hide HUD is enabled, but no gameplay HUD canvas was found. HUD remains visible.");
-        }
-    }
-
-    private int HideHudRoots(string typeName)
-    {
-        Type? hudType = FindGameType(typeName);
-        if (hudType == null)
-        {
-            return 0;
-        }
-
-        int found = 0;
-        foreach (UnityEngine.Object hudObject in UnityEngine.Object.FindObjectsOfType(hudType))
-        {
-            if (!(hudObject is Component hudComponent))
-            {
-                continue;
-            }
-
-            Transform hudRoot = hudComponent.transform.root;
-            if (hudRoot == null)
-            {
-                continue;
-            }
-
-            found++;
-            if (!hiddenHudScales.ContainsKey(hudRoot))
-            {
-                hiddenHudScales.Add(hudRoot, hudRoot.localScale);
-            }
-
-            hudRoot.localScale = Vector3.zero;
-        }
-
-        return found;
-    }
-
-    private void RestoreHud()
-    {
-        foreach (KeyValuePair<Transform, Vector3> entry in hiddenHudScales)
-        {
-            if (entry.Key != null && entry.Key.localScale.Equals(Vector3.zero))
-            {
-                entry.Key.localScale = entry.Value;
-            }
-        }
-
-        hiddenHudScales.Clear();
-        hudHiddenLogLogged = false;
-        hudLookupWarningLogged = false;
     }
 
     private void SetGameInput(bool on)
