@@ -7,8 +7,8 @@ repository = "https://thunderstore.io"
 [package]
 namespace = "WillowPunch"
 name = "SBG_FreeCam"
-description = "TODO: Fill in short mod description."
-websiteUrl = "" # TODO: Add a link to your mod repository here (optional)
+description = "Adds toggles for moving camera freely around the map."
+websiteUrl = "https://github.com/WillowPunch/SBG_FreeCam"
 containsNsfwContent = false
 
 [package.dependencies]
@@ -41,4 +41,4 @@ communities = [ "super-battle-golf", ]
 [publish.categories]
 # See categories at:
 # https://thunderstore.io/api/experimental/community/super-battle-golf/category/
-super-battle-golf = [ "mods", ]
+super-battle-golf = [ "mods", "clientside", "qol", "ai-generated" ]

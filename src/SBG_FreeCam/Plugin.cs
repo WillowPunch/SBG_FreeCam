@@ -28,6 +28,8 @@ public partial class Plugin : BaseUnityPlugin
 
     private const int FreeCameraInputMode = 4096;
 
+    private ConfigEntry<bool> simpleMode = null!;
+
     private ConfigEntry<float> rollDegreesPerSecond = null!;
 
     private ConfigEntry<KeyCode> toggleKey = null!;
@@ -50,7 +52,17 @@ public partial class Plugin : BaseUnityPlugin
 
     private ConfigEntry<float> cinematicSmoothnessAmount = null!;
 
+    private ConfigEntry<KeyCode> movementSmoothToggleKey = null!;
+
+    private ConfigEntry<float> movementSmoothnessAmount = null!;
+
     private bool active;
+
+    private bool movementSmoothingActive;
+
+    private Vector3 movementVelocity;
+
+    private Vector3 movementSmoothVelocity;
 
     private bool inputApiWarningLogged;
 
@@ -96,17 +108,20 @@ public partial class Plugin : BaseUnityPlugin
         PatchHudCameraUpdate("TextPopupUi", "UpdateSize");
         inputManagerType = FindGameType("InputManager");
         inputModeType = FindGameType("InputMode");
+        simpleMode = Config.Bind("General", "SimpleMode", false, "Disable controls in the AdvancedControls section.");
         toggleKey = Config.Bind("Controls", "ToggleKey", KeyCode.Keypad0, "Key that switches free camera on and off.");
         speed = Config.Bind("Controls", "Speed", 15f, new ConfigDescription("Flying speed in metres per second (Shift = 4x, Alt = 0.25x).", new AcceptableValueRange<float>(1f, 1000f)));
-        rollDegreesPerSecond = Config.Bind("Controls", "RollDegreesPerSecond", 90f, new ConfigDescription("Camera roll speed while holding a roll key, in degrees per second.", new AcceptableValueRange<float>(1f, 360f)));
+        rollDegreesPerSecond = Config.Bind("AdvancedControls", "RollDegreesPerSecond", 90f, new ConfigDescription("Camera roll speed while holding a roll key, in degrees per second.", new AcceptableValueRange<float>(1f, 360f)));
         lookSpeed = Config.Bind("Controls", "MouseSensitivity", 0.12f, new ConfigDescription("Degrees turned per pixel of mouse movement.", new AcceptableValueRange<float>(0.01f, 1f)));
         invertX = Config.Bind("Controls", "Invert X-axis", false, "Should the input of X-axis be inverted.");
         invertY = Config.Bind("Controls", "Invert Y-axis", false, "Should the input of Y-axis be inverted.");
-        rollRight = Config.Bind("Controls", "RollCounterclockwise", KeyCode.Keypad4, "Key that tilts camera on the Z-axis counterclockwise.");
-        rollLeft = Config.Bind("Controls", "RollClockwise", KeyCode.Keypad6, "Key that tilts camera on the Z-axis clockwise.");
-        cinematicToggleKey = Config.Bind("Controls", "CinematicToggle", KeyCode.Keypad5, "Toggle for smooth camera panning (Minecraft-style).");
-        resetRollToggleKey = Config.Bind("Controls", "ResetRollToggle", KeyCode.Keypad9, "Press to immediately snap roll to 0.");
-        cinematicSmoothnessAmount = Config.Bind("Controls", "CinematicSmoothness", 0.5f, new ConfigDescription("Camera rotation smoothing time in seconds; higher values produce slower, smoother movement.", new AcceptableValueRange<float>(0.01f, 4f)));
+        rollRight = Config.Bind("AdvancedControls", "RollCounterclockwise", KeyCode.Keypad4, "Key that tilts camera on the Z-axis counterclockwise.");
+        rollLeft = Config.Bind("AdvancedControls", "RollClockwise", KeyCode.Keypad6, "Key that tilts camera on the Z-axis clockwise.");
+        cinematicToggleKey = Config.Bind("AdvancedControls", "CinematicToggle", KeyCode.Keypad5, "Toggle for smooth camera panning (Minecraft-style).");
+        resetRollToggleKey = Config.Bind("AdvancedControls", "ResetRollToggle", KeyCode.Keypad9, "Press to immediately snap roll to 0.");
+        cinematicSmoothnessAmount = Config.Bind("AdvancedControls", "CinematicSmoothness", 1f, new ConfigDescription("Camera rotation smoothing time in seconds; higher values produce slower, smoother movement.", new AcceptableValueRange<float>(0.01f, 4f)));
+        movementSmoothToggleKey = Config.Bind("AdvancedControls", "MovementSmoothToggle", KeyCode.Keypad8, "Toggle smooth acceleration and deceleration for camera movement.");
+        movementSmoothnessAmount = Config.Bind("AdvancedControls", "MovementSmoothness", 1f, new ConfigDescription("Camera movement smoothing time in seconds; higher values produce slower acceleration and deceleration.", new AcceptableValueRange<float>(0.01f, 4f)));
         RenderPipelineManager.beginCameraRendering += OnBeginCamera;
         Log.LogInfo($"FreeCam ready: press {toggleKey.Value}.");
     }
@@ -147,15 +162,32 @@ public partial class Plugin : BaseUnityPlugin
             }
         }
 
-        if (ToggleKeyPressed(current, cinematicToggleKey) && !IsTyping())
+        if (simpleMode.Value)
         {
-            cinematicCameraActive = !cinematicCameraActive;
-            targetYaw = yaw;
-            targetPitch = pitch;
-            yawVelocity = 0f;
-            pitchVelocity = 0f;
+            cinematicCameraActive = false;
+            movementSmoothingActive = false;
+            movementVelocity = Vector3.zero;
+            movementSmoothVelocity = Vector3.zero;
+            roll = 0f;
         }
+        else
+        {
+            if (ToggleKeyPressed(current, cinematicToggleKey) && !IsTyping())
+            {
+                cinematicCameraActive = !cinematicCameraActive;
+                targetYaw = yaw;
+                targetPitch = pitch;
+                yawVelocity = 0f;
+                pitchVelocity = 0f;
+            }
 
+            if (ToggleKeyPressed(current, movementSmoothToggleKey) && !IsTyping())
+            {
+                movementSmoothingActive = !movementSmoothingActive;
+                movementVelocity = Vector3.zero;
+                movementSmoothVelocity = Vector3.zero;
+            }
+        }
 
         if (!active)
         {
@@ -168,14 +200,17 @@ public partial class Plugin : BaseUnityPlugin
             return;
         }
 
-        if (ToggleKeyPressed(current, resetRollToggleKey))
+        if (!simpleMode.Value)
         {
-            roll = 0f;
-        }
-        else
-        {
-            float rollInput = (IsKeyPressed(current, rollRight) ? 1f : 0f) - (IsKeyPressed(current, rollLeft) ? 1f : 0f);
-            roll += rollInput * rollDegreesPerSecond.Value * Time.unscaledDeltaTime;
+            if (ToggleKeyPressed(current, resetRollToggleKey))
+            {
+                roll = 0f;
+            }
+            else
+            {
+                float rollInput = (IsKeyPressed(current, rollRight) ? 1f : 0f) - (IsKeyPressed(current, rollLeft) ? 1f : 0f);
+                roll += rollInput * rollDegreesPerSecond.Value * Time.unscaledDeltaTime;
+            }
         }
 
         Mouse currentMouse = Mouse.current;
@@ -233,7 +268,20 @@ public partial class Plugin : BaseUnityPlugin
         }
 
         float movementSpeed = speed.Value * speedMul * (current.leftShiftKey.isPressed ? 4f : 1f) * (current.leftAltKey.isPressed ? 0.25f : 1f);
-        pos += movement.normalized * movementSpeed * Time.unscaledDeltaTime;
+        float movementDeltaTime = Time.unscaledDeltaTime;
+        if (movementSmoothingActive)
+        {
+            Vector3 targetMovementVelocity = movement.normalized * movementSpeed;
+            movementVelocity = Vector3.SmoothDamp(movementVelocity, targetMovementVelocity, ref movementSmoothVelocity, movementSmoothnessAmount.Value, Mathf.Infinity, movementDeltaTime);
+            pos += movementVelocity * movementDeltaTime;
+        }
+        else
+        {
+            movementVelocity = Vector3.zero;
+            movementSmoothVelocity = Vector3.zero;
+            pos += movement.normalized * movementSpeed * movementDeltaTime;
+        }
+
         ApplyCameraTransform(Camera.main);
         Cursor.lockState = CursorLockMode.Locked;
         Cursor.visible = false;
@@ -356,6 +404,8 @@ public partial class Plugin : BaseUnityPlugin
         targetPitch = pitch;
         yawVelocity = 0f;
         pitchVelocity = 0f;
+        movementVelocity = Vector3.zero;
+        movementSmoothVelocity = Vector3.zero;
         previousCursorLockState = Cursor.lockState;
         previousCursorVisible = Cursor.visible;
         active = true;
@@ -373,6 +423,8 @@ public partial class Plugin : BaseUnityPlugin
         }
 
         active = false;
+        movementVelocity = Vector3.zero;
+        movementSmoothVelocity = Vector3.zero;
         SetGameInput(on: true);
         Cursor.lockState = previousCursorLockState;
         Cursor.visible = previousCursorVisible;

@@ -1,6 +1,6 @@
 # SBG_FreeCam
 
-Describe your project here!
+A simple mod that adds Free Camera features.
 
 ## Template Instructions
 
