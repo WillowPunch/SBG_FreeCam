@@ -10,15 +10,17 @@ Best paired with LightGreen by lmkHenlo for disabling the HUD for true Photo Mod
 - Super Battle Golf 1.4.1-823 (Unity 6000.3.27f2).
 - Client-side only. Only you need the mod. It works in any lobby, whoever hosts, and other players see no difference.
 ### With a mod manager
-Install LightGreen with r2modman or another Thunderstore mod manager.
+Install SBG_FreeCam with r2modman or another Thunderstore mod manager.
 
 ### By hand
 Copy SBG_FreeCam.dll into the game's BepInEx plugins folder:
 
+```
 Super Battle Golf/
 └── BepInEx/
     └── plugins/
-         └── LightGreen.dll
+         └── SBG_FreeCam.dll
+```
 
 ## Using the Mod
 
