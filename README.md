@@ -1,31 +1,37 @@
 # SBG_FreeCam
 
-A simple mod that adds Free Camera features.
+SBG_FreeCam is a client-side free-camera mod for **Super Battle Golf**. Detach the camera from your character to explore the map, capture screenshots, or get a different view of the action! Includes camera rotation and movement smoothing.
+Best paired with LightGreen by lmkHenlo for disabling the HUD for true Photo Mode experience.
 
-## Template Instructions
+## Install
 
-You can remove this section after you've set up your project.
+### Dependencies
+- BepInEx 5 for Windows x64 (BepInEx-BepInExPack-5.4.2305, installed for you by mod managers).
+- Super Battle Golf 1.4.1-823 (Unity 6000.3.27f2).
+- Client-side only. Only you need the mod. It works in any lobby, whoever hosts, and other players see no difference.
+### With a mod manager
+Install LightGreen with r2modman or another Thunderstore mod manager.
 
-Next steps:
+### By hand
+Copy SBG_FreeCam.dll into the game's BepInEx plugins folder:
 
-- Create a copy of the `Config.Build.user.props.template` file and name it `Config.Build.user.props`
-  - This will automate copying your plugin assembly to `BepInEx/plugins/`
-  - Configure the paths to point to your game path and your `BepInEx/plugins/`
-  - Game assembly references should work if the path to the game is valid
-- Search `TODO` in the whole project to see what you should configure or modify
+Super Battle Golf/
+└── BepInEx/
+    └── plugins/
+         └── LightGreen.dll
 
-### Thunderstore Packaging
+## Using the Mod
 
-This template comes with Thunderstore packaging built-in, using [TCLI](<https://github.com/thunderstore-io/thunderstore-cli>).
+To start using Free Camera, press Numpad0. Press Shift to accelerate, Alt to slow down. Increase and decrease altitude with Space and Ctrl.
 
-You can build Thunderstore packages by building with release configuration:
+### Advanced features
 
-```sh
-dotnet build -c Release -v d
-```
+Press Numpad5 to turn on mouse smoothing. This works similar to Minecraft's cinematic camera.
+Press Numpad8 to turn on movement smoothing.
+Numpad4 and Numpad6 change roll of the camera (rotation along camera's Z-axis). Press Numpad9 to reset roll to 0.
 
-> [!NOTE]  
-> You can learn about different build options with `dotnet build --help`.  
-> `-c` is short for `--configuration` and `-v d` is `--verbosity detailed`.
+## Credits
 
-The built package will be found at `artifacts/thunderstore/`.
+The mod was made over Meow joke mod by PigPooTeamElf.
+
+
